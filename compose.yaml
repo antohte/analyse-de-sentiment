@@ -1,0 +1,29 @@
+services:
+  api:
+    build: .
+    image: analyse-de-sentiment:local
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: "postgresql+psycopg://sentiment:${POSTGRES_PASSWORD:-sentiment-local}@db:5432/sentiment"
+      MODEL_VERSION: "${MODEL_VERSION:-v1}"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: sentiment
+      POSTGRES_USER: sentiment
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-sentiment-local}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:

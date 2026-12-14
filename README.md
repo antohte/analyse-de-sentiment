@@ -230,3 +230,18 @@ Relisez le message d'erreur en entier, cherchez-le, demandez à une IA… puis d
 ---
 
 *Les modèles ont été entraînés sur le jeu de données [Allociné](https://huggingface.co/datasets/tblard/allocine) (avis de films en français). Le script d'entraînement est dans `training/`.*
+
+## Démarrer l’API et PostgreSQL avec Docker Compose
+
+Depuis la racine du dépôt, lancez `docker compose up --build --wait`. Ouvrez ensuite [la page de test](http://localhost:8000) ou envoyez une requête depuis PowerShell.
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:8000/predict -ContentType 'application/json' -Body '{"text":"Un film magnifique, je le recommande !"}'
+Invoke-RestMethod -Uri http://localhost:8000/history
+```
+
+Le port 8000 est accessible depuis le poste local. Si ce port est occupé, définissez `API_PORT` avant de lancer Compose. Le mot de passe par défaut est réservé à cet environnement local.
+
+Pour recréer les services, lancez `docker compose down` puis `docker compose up --wait`. Le volume PostgreSQL conserve l’historique. L’option `down -v` supprime ce volume et ses données.
+
+Pour afficher la taille de l’image, lancez `docker images analyse-de-sentiment:local`.
