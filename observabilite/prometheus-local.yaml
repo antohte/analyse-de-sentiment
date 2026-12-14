@@ -1,0 +1,62 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-local
+  namespace: sentiment
+data:
+  prometheus.yml: |
+    global:
+      evaluation_interval: 15s
+    rule_files:
+      - /etc/prometheus/regles/alerte.yaml
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus-local
+  namespace: sentiment
+spec:
+  selector:
+    app: prometheus-local
+  ports:
+    - port: 9090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus-local
+  namespace: sentiment
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus-local
+  template:
+    metadata:
+      labels:
+        app: prometheus-local
+    spec:
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.5.0
+          args:
+            - --config.file=/etc/prometheus/config/prometheus.yml
+            - --web.enable-remote-write-receiver
+            - --storage.tsdb.retention.time=1d
+          ports:
+            - containerPort: 9090
+          readinessProbe:
+            httpGet: {path: /-/ready, port: 9090}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/prometheus/config}
+            - {name: regles, mountPath: /etc/prometheus/regles}
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-local
+        - name: regles
+          configMap:
+            name: prometheus-regles
