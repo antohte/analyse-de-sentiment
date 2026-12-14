@@ -245,3 +245,54 @@ Le port 8000 est accessible depuis le poste local. Si ce port est occupé, défi
 Pour recréer les services, lancez `docker compose down` puis `docker compose up --wait`. Le volume PostgreSQL conserve l’historique. L’option `down -v` supprime ce volume et ses données.
 
 Pour afficher la taille de l’image, lancez `docker images analyse-de-sentiment:local`.
+
+## CI et image publiée
+
+GitHub Actions vérifie le code, exécute les tests et construit l’image à chaque push et pull request. Sur `main`, la tâche de publication ajoute un tag `sha-<SHA complet>` et un tag `v1.0.<numéro d’exécution>` sur GHCR. La protection de `main` impose une pull request et la réussite du contrôle `verification`.
+
+## Déployer sur Kubernetes
+
+Activez Kubernetes dans Docker Desktop. Vérifiez que le contexte `docker-desktop` correspond au cluster local, puis lancez les commandes suivantes depuis la racine du dépôt. Le mot de passe généré utilise uniquement des caractères hexadécimaux, qui peuvent figurer dans l’URL PostgreSQL. Créez le Secret une fois par volume PostgreSQL.
+
+```powershell
+kubectl --context docker-desktop apply -f k8s/postgres.yaml
+$password = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)).ToLowerInvariant()
+@{
+    apiVersion = 'v1'
+    kind = 'Secret'
+    metadata = @{name = 'postgres'; namespace = 'sentiment'}
+    stringData = @{password = $password; url = "postgresql+psycopg://sentiment:${password}@db:5432/sentiment"}
+} | ConvertTo-Json -Depth 5 | kubectl --context docker-desktop create -f -
+Remove-Variable password
+kubectl --context docker-desktop -n sentiment rollout status statefulset/postgres
+kubectl --context docker-desktop apply -f k8s/api.yaml
+kubectl --context docker-desktop -n sentiment rollout status deployment/sentiment-api
+kubectl --context docker-desktop -n sentiment get pods,svc,pvc
+kubectl --context docker-desktop -n sentiment port-forward svc/sentiment-api 8001:8000
+```
+
+Dans un autre terminal, testez la prédiction sur `http://localhost:8001/predict`. Pour vérifier la continuité pendant la suppression d’un pod, générez des requêtes depuis le cluster via le DNS `sentiment-api:8000`. Un port-forward cible un seul pod à la fois et peut se fermer si ce pod disparaît.
+
+## Installer Alloy et configurer Grafana Cloud
+
+Créez un espace Grafana Cloud en région européenne. Dans le portail, relevez l’URL d’écriture Prometheus, son identifiant et un jeton limité à l’écriture des métriques. Créez dans le namespace `sentiment` le Secret `prometheus-remote-write` avec les clés `PROMETHEUS_REMOTE_WRITE_URL`, `PROMETHEUS_USERNAME` et `PROMETHEUS_TOKEN`. Si vous remplacez les valeurs du test local, mettez à jour ce Secret puis redémarrez Alloy.
+
+```powershell
+kubectl --context docker-desktop apply -f observabilite/droits-cadvisor.yaml
+helm repo add grafana https://grafana.github.io/helm-charts
+helm upgrade --install alloy grafana/alloy --version 1.17.0 --kube-context docker-desktop -n sentiment -f observabilite/valeurs-alloy.yaml --set-file alloy.configMap.content=observabilite/config.alloy
+```
+
+Dans Grafana, importez `observabilite/tableau-de-bord.json` et sélectionnez la source Prometheus de l’espace. Créez une règle d’alerte pour le taux d’erreur de `/predict` en reprenant l’expression et la durée de `observabilite/alerte.yaml`. Utilisez une évaluation toutes les 15 secondes et un seuil strictement supérieur à 5 % pendant cinq minutes. Le fichier fournit une règle Prometheus pour le test local. Dans l’éditeur Grafana, utilisez son expression sans le suffixe `> 5` si le seuil est défini dans une condition séparée.
+
+Générez du trafic sur `/predict`, puis injectez 50 % d’erreurs avec `kubectl --context docker-desktop -n sentiment set env deployment/sentiment-api FAULT_ERROR_RATE=0.5`. Continuez le trafic pendant la mesure. Après la capture du tableau de bord et de l’alerte, supprimez la surcharge avec `kubectl --context docker-desktop -n sentiment set env deployment/sentiment-api FAULT_ERROR_RATE-`.
+
+### Tester sans espace Grafana Cloud
+
+```powershell
+kubectl --context docker-desktop -n sentiment create configmap prometheus-regles --from-file=observabilite/alerte.yaml
+kubectl --context docker-desktop apply -f observabilite/prometheus-local.yaml
+kubectl --context docker-desktop -n sentiment create secret generic prometheus-remote-write --from-literal=PROMETHEUS_REMOTE_WRITE_URL=http://prometheus-local:9090/api/v1/write --from-literal=PROMETHEUS_USERNAME=local --from-literal=PROMETHEUS_TOKEN=local
+```
+
+Installez ensuite Alloy avec la même commande Helm. Pour voir les séries reçues et l’état de la règle locale, ouvrez un port-forward vers `svc/prometheus-local` sur le port 9090 et consultez `http://localhost:9090/alerts`.
